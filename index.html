@@ -355,14 +355,19 @@
 
         <div id="photoCompareSection" class="hidden" style="margin-bottom:16px; padding-bottom:16px; border-bottom:1px solid var(--border);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
-            <strong style="font-size:13px;">Comparador Antes / Después</strong>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:13px;">Comparador Antes / Después</strong>
+              <div id="compareDiffLabel" style="font-size:12px; color:var(--text-muted);"></div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              <select id="comparePoseSelect" class="select-input" style="width:auto; font-size:12px;" onchange="onComparePoseChange()"></select>
               <select id="compareSelectA" class="select-input" style="width:auto; font-size:12px;" onchange="renderPhotoCompare()"></select>
               <select id="compareSelectB" class="select-input" style="width:auto; font-size:12px;" onchange="renderPhotoCompare()"></select>
             </div>
           </div>
           <div id="photoCompareGrid" class="photo-compare"></div>
         </div>
+        <div id="photoBaselineNote" class="hidden ref-box" style="margin-bottom:14px;"></div>
         <div id="photoGallery"></div>
       </div>
 
@@ -818,13 +823,41 @@
 
       function compressImage(file){return new Promise((res,rej)=>{const r=new FileReader();r.onerror=rej;r.onload=()=>{const img=new Image();img.onerror=rej;img.onload=()=>{const m=800;let w=img.width,h=img.height;if(w>m||h>m){if(w>=h){h=Math.round((h*m)/w);w=m;}else{w=Math.round((w*m)/h);h=m;}}const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').drawImage(img,0,0,w,h);res(c.toDataURL('image/jpeg',.72));};img.src=r.result;};r.readAsDataURL(file);});}
       window.handlePhotoUpload=async evt=>{const f=evt.target.files[0];if(!f)return;try{const dataUrl=await compressImage(f);state.photos.push({id:'p_'+Date.now(),date:document.getElementById('photoDate').value||todayISO(),pose:document.getElementById('photoPose').value||'Frente',weight:document.getElementById('photoWeight').value||'',dataUrl});if(saveState()){renderPhotos();renderBodyReminder();showToast('Foto guardada en tu dispositivo');}else state.photos.pop();}catch{showToast('No se pudo procesar la foto');}evt.target.value='';};
+      function getPhotoRole(photo, allPhotos){const sp=allPhotos.filter(p=>(p.pose||'Frente')===(photo.pose||'Frente'));const first=sp.reduce((m,p)=>(p.date<m?p.date:m),photo.date);if(photo.date===first)return{isBefore:true,label:'Antes (Inicial)',days:0};const d=Math.max(1,Math.round((new Date(photo.date+'T00:00:00')-new Date(first+'T00:00:00'))/86400000));return{isBefore:false,label:`Después (+${d}d)`,days:d};}
+      let selectedComparePose='';
       function renderPhotos(){
-        const ps=[...state.photos].sort((a,b)=>a.date.localeCompare(b.date)), gal=document.getElementById('photoGallery'), cs=document.getElementById('photoCompareSection');
-        if(!ps.length){cs.classList.add('hidden');gal.innerHTML='<div class="empty-box">Todavía no subiste fotos. Sacate una foto inicial hoy (frente o perfil) para comparar en 3–4 semanas.</div>';return;}
-        if(ps.length>=2){cs.classList.remove('hidden');const sA=document.getElementById('compareSelectA'),sB=document.getElementById('compareSelectB'),pA=sA.value,pB=sB.value;const opts=ps.map(p=>`<option value="${escapeHtml(p.id)}">${formatShortDate(p.date)} · ${escapeHtml(p.pose)}${p.weight?' ('+p.weight+'kg)':''}</option>`).join('');sA.innerHTML=opts;sB.innerHTML=opts;sA.value=ps.some(p=>p.id===pA)?pA:ps[0].id;sB.value=ps.some(p=>p.id===pB)?pB:ps[ps.length-1].id;renderPhotoCompare();}else cs.classList.add('hidden');
-        gal.innerHTML=`<div class="photo-grid">${[...ps].reverse().map(p=>`<div class="photo-card"><img src="${p.dataUrl}" alt="${escapeHtml(p.pose)}"/><div class="photo-card-body"><div style="display:flex;justify-content:space-between;font-size:12px;"><strong>${formatShortDate(p.date)}</strong><span class="tag">${escapeHtml(p.pose)}</span></div><div style="font-size:12px;color:var(--text-muted);" class="tabular">${p.weight?p.weight+' kg':'Sin peso'}</div><div style="display:flex;gap:6px;"><a href="${p.dataUrl}" download="evolucion_${p.date}_${p.pose}.jpg" class="btn btn-sm" style="flex:1;">Guardar</a><button type="button" class="btn btn-sm btn-danger" onclick="deletePhoto('${escapeJs(p.id)}')">✕</button></div></div></div>`).join('')}</div>`;
+        const ps=[...state.photos].sort((a,b)=>a.date.localeCompare(b.date)), gal=document.getElementById('photoGallery'), cs=document.getElementById('photoCompareSection'), bn=document.getElementById('photoBaselineNote');
+        if(!ps.length){cs.classList.add('hidden');if(bn)bn.classList.add('hidden');gal.innerHTML='<div class="empty-box">Todavía no subiste fotos. Sacate tus fotos iniciales hoy (frente, perfil y espalda) para archivarlas como <strong>Antes</strong> y compararlas en 3–4 semanas.</div>';return;}
+        const compPoses=['Frente','Perfil','Espalda'].filter(pose=>new Set(ps.filter(p=>(p.pose||'Frente')===pose).map(p=>p.date)).size>=2);
+        if(compPoses.length){
+          cs.classList.remove('hidden'); if(bn)bn.classList.add('hidden');
+          if(!compPoses.includes(selectedComparePose)) selectedComparePose=compPoses[0];
+          const pSel=document.getElementById('comparePoseSelect');
+          pSel.innerHTML=compPoses.map(p=>`<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+          pSel.value=selectedComparePose;
+          populateCompareDropdowns();
+        } else {
+          cs.classList.add('hidden');
+          if(bn){const saved=[...new Set(ps.map(p=>p.pose||'Frente'))].join(', '); bn.innerHTML=`<div><strong style="color:var(--accent);">Fotos iniciales (Antes) guardadas:</strong> ${escapeHtml(saved)}. Cuando subas fotos de la misma vista en otro día, se archivan automáticamente como <strong>Después</strong> y se habilita el comparador lado a lado.</div>`; bn.classList.remove('hidden');}
+        }
+        gal.innerHTML=`<div class="photo-grid">${[...ps].reverse().map(p=>{const role=getPhotoRole(p,ps);return `<div class="photo-card"><img src="${p.dataUrl}" alt="${escapeHtml(p.pose)}"/><div class="photo-card-body"><div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:12px;"><strong>${formatShortDate(p.date)}</strong><span class="tag">${escapeHtml(p.pose)}</span></div><div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:12px;"><span class="tag ${role.isBefore?'tag-sub':'tag-pr'}">${escapeHtml(role.label)}</span><span class="tabular" style="color:var(--text-muted);">${p.weight?p.weight+' kg':''}</span></div><div style="display:flex;gap:6px;"><a href="${p.dataUrl}" download="evolucion_${p.date}_${p.pose}.jpg" class="btn btn-sm" style="flex:1;">Guardar</a><button type="button" class="btn btn-sm btn-danger" onclick="deletePhoto('${escapeJs(p.id)}')">✕</button></div></div></div>`;}).join('')}</div>`;
       }
-      window.renderPhotoCompare=()=>{const pA=state.photos.find(p=>p.id===document.getElementById('compareSelectA').value),pB=state.photos.find(p=>p.id===document.getElementById('compareSelectB').value);if(!pA||!pB)return;document.getElementById('photoCompareGrid').innerHTML=[{tag:'ANTES',p:pA},{tag:'DESPUÉS',p:pB}].map(x=>`<div class="compare-slot"><img src="${x.p.dataUrl}" alt="${x.tag}"/><div class="compare-meta tabular"><span style="font-weight:700;color:var(--accent);">${x.tag} · ${formatShortDate(x.p.date)}</span><span style="color:var(--text-muted);">${escapeHtml(x.p.pose)}${x.p.weight?' · '+x.p.weight+' kg':''}</span></div></div>`).join('');};
+      window.onComparePoseChange=()=>{selectedComparePose=document.getElementById('comparePoseSelect').value;populateCompareDropdowns();};
+      function populateCompareDropdowns(){
+        const pp=[...state.photos].filter(p=>(p.pose||'Frente')===selectedComparePose).sort((a,b)=>a.date.localeCompare(b.date));
+        if(pp.length<2)return;
+        const sA=document.getElementById('compareSelectA'),sB=document.getElementById('compareSelectB');
+        const opts=pp.map(p=>`<option value="${escapeHtml(p.id)}">${formatShortDate(p.date)}${p.weight?' ('+p.weight+'kg)':''}</option>`).join('');
+        sA.innerHTML=opts; sB.innerHTML=opts; sA.value=pp[0].id; sB.value=pp[pp.length-1].id;
+        renderPhotoCompare();
+      }
+      window.renderPhotoCompare=()=>{
+        const pA=state.photos.find(p=>p.id===document.getElementById('compareSelectA').value),pB=state.photos.find(p=>p.id===document.getElementById('compareSelectB').value);
+        if(!pA||!pB)return;
+        const diff=Math.abs(Math.round((new Date(pB.date+'T00:00:00')-new Date(pA.date+'T00:00:00'))/86400000));
+        const lbl=document.getElementById('compareDiffLabel'); if(lbl) lbl.textContent=`${selectedComparePose} · ${diff} días entre fotos`;
+        document.getElementById('photoCompareGrid').innerHTML=[{tag:'ANTES',p:pA},{tag:'DESPUÉS',p:pB}].map(x=>`<div class="compare-slot"><img src="${x.p.dataUrl}" alt="${x.tag}"/><div class="compare-meta tabular"><span style="font-weight:700;color:var(--accent);">${x.tag} · ${formatShortDate(x.p.date)}</span><span style="color:var(--text-muted);">${escapeHtml(x.p.pose)}${x.p.weight?' · '+x.p.weight+' kg':''}</span></div></div>`).join('');
+      };
       window.deletePhoto=id=>{if(!confirm('¿Eliminar esta foto?'))return;state.photos=state.photos.filter(p=>p.id!==id);saveState();renderPhotos();};
 
       // Plan Tab + Copy index.html for GitHub
@@ -833,8 +866,8 @@
       function buildCleanIndexHtml(){
         const clone=document.documentElement.cloneNode(true);
         clone.setAttribute('data-theme','dark');
-        ['exercisesContainer','dayStrip','historyList','modalSheet','bodyChartContainer','bodyTableContainer','exerciseChartContainer','musclePriorityList','prSummaryBar','photoGallery','photoCompareGrid','compareSelectA','compareSelectB'].forEach(id=>{const el=clone.querySelector('#'+id);if(el)el.innerHTML='';});
-        ['modalBackdrop','restTimerBar','toast','bodyReminderBanner','photoCompareSection'].forEach(id=>{const el=clone.querySelector('#'+id);if(el)el.classList.add('hidden');});
+        ['exercisesContainer','dayStrip','historyList','modalSheet','bodyChartContainer','bodyTableContainer','exerciseChartContainer','musclePriorityList','prSummaryBar','photoGallery','photoCompareGrid','comparePoseSelect','compareSelectA','compareSelectB','compareDiffLabel','photoBaselineNote'].forEach(id=>{const el=clone.querySelector('#'+id);if(el)el.innerHTML='';});
+        ['modalBackdrop','restTimerBar','toast','bodyReminderBanner','photoCompareSection','photoBaselineNote'].forEach(id=>{const el=clone.querySelector('#'+id);if(el)el.classList.add('hidden');});
         return '<!DOCTYPE html>\n'+clone.outerHTML;
       }
       window.openCopyIndexModal=()=>{
@@ -885,7 +918,6 @@
       init();
     })();
   </script>
-
 
 
 <script>(function(){var t=window.tailwind=window.tailwind||{};if(!t.config){t.config={darkMode:'class'};}else if(t.config.darkMode!=='class'){t.config.darkMode='class';}})();</script>
@@ -1028,6 +1060,563 @@
                 scrollTopZero();
               }
             });
+          })();
+        </script>
+      
+        <script>
+          (function() {
+            var CHORDS = [{"key":"i","ctrl":true,"meta":false}];
+            var MAX_TEXT = 8192;
+            var MAX_RECTS = 128;
+            var CONTEXT = 256;
+            var timer;
+            var hasReportedSelection = false;
+            function toRect(r) {
+              return { left: r.left, top: r.top, width: r.width, height: r.height };
+            }
+            function hasSelection(sel) {
+              return Boolean(sel && sel.rangeCount > 0 && !sel.isCollapsed);
+            }
+            function isIgnored(node) {
+              var p = node.parentElement;
+              while (p && p !== document.body) {
+                var tag = p.tagName;
+                if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return true;
+                p = p.parentElement;
+              }
+              return false;
+            }
+            var BLOCK_TAGS = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DD|DETAILS|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|UL)$/;
+            function blockOf(node) {
+              var p = node.parentElement;
+              while (p && p !== document.body && !BLOCK_TAGS.test(p.tagName)) {
+                p = p.parentElement;
+              }
+              return p;
+            }
+            function visibleText(node) {
+              return node.nodeType === 3 && !isIgnored(node) ? (node.nodeValue || '') : '';
+            }
+            function seekBefore(w, container, offset) {
+              if (container.nodeType === 1) {
+                if (offset <= 0) {
+                  if (container === document.body) return null;
+                  w.currentNode = container;
+                  return w.previousNode();
+                }
+                if (offset < container.childNodes.length) {
+                  w.currentNode = container.childNodes[offset];
+                  return w.previousNode();
+                }
+                var last = container;
+                while (last.lastChild) last = last.lastChild;
+                w.currentNode = last;
+                return last;
+              }
+              w.currentNode = container;
+              return w.previousNode();
+            }
+            function seekAtOrAfter(w, container, offset) {
+              if (container.nodeType === 1) {
+                if (offset < container.childNodes.length) {
+                  var child = container.childNodes[offset];
+                  w.currentNode = child;
+                  return child;
+                }
+                var last = container;
+                while (last.lastChild) last = last.lastChild;
+                w.currentNode = last;
+                return w.nextNode();
+              }
+              w.currentNode = container;
+              return w.nextNode();
+            }
+            // Visible text only, like the anchor corpus: Range.toString() would
+            // pull in <style>/<script> source, including the scripts injected
+            // at the end of body. Bounded to CONTEXT chars on each side.
+            function selectionContext(range) {
+              var sc = range.startContainer;
+              var ec = range.endContainer;
+              if (!document.body || typeof document.body.contains !== 'function' ||
+                  !sc || !ec || !document.body.contains(sc) || !document.body.contains(ec)) {
+                return { before: '', after: '' };
+              }
+              var before = '';
+              var after = '';
+              var startText = visibleText(sc);
+              if (startText) {
+                var sEnd = Math.min(range.startOffset, startText.length);
+                before = startText.slice(Math.max(0, sEnd - CONTEXT), sEnd);
+              }
+              var endText = visibleText(ec);
+              if (endText) {
+                after = endText.slice(range.endOffset, range.endOffset + CONTEXT);
+              }
+              if (before.length >= CONTEXT && after.length >= CONTEXT) {
+                return { before: before, after: after };
+              }
+              var w = document.createTreeWalker(document.body,
+                  NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+              if (before.length < CONTEXT) {
+                var nextBlock = startText ? blockOf(sc) : null;
+                var hasNext = Boolean(startText);
+                var resolvedNext = hasNext;
+                var sawBreak = false;
+                for (var prev = seekBefore(w, sc, range.startOffset);
+                    prev && prev !== document.body && before.length < CONTEXT;
+                    prev = w.previousNode()) {
+                  if (prev.nodeType === 1) {
+                    if (prev.tagName === 'BR' || prev.tagName === 'HR') sawBreak = true;
+                    continue;
+                  }
+                  var pVal = visibleText(prev);
+                  if (!pVal) continue;
+                  if (!resolvedNext) {
+                    resolvedNext = true;
+                    for (var cur = seekAtOrAfter(w, sc, range.startOffset); cur; cur = w.nextNode()) {
+                      if (cur.nodeType === 1 && (cur.tagName === 'BR' || cur.tagName === 'HR')) {
+                        sawBreak = true;
+                        continue;
+                      }
+                      if (visibleText(cur)) {
+                        nextBlock = blockOf(cur);
+                        hasNext = true;
+                        break;
+                      }
+                    }
+                    w.currentNode = prev;
+                  }
+                  var pBlock = blockOf(prev);
+                  if (hasNext && (sawBreak || pBlock !== nextBlock)) before = '\n' + before;
+                  if (before.length < CONTEXT) before = pVal.slice(-(CONTEXT - before.length)) + before;
+                  nextBlock = pBlock;
+                  hasNext = true;
+                  sawBreak = false;
+                }
+              }
+              if (after.length < CONTEXT) {
+                var prevBlock = endText ? blockOf(ec) : null;
+                var hasPrev = Boolean(endText);
+                var resolvedPrev = hasPrev;
+                for (var next = seekAtOrAfter(w, ec, range.endOffset);
+                    next && after.length < CONTEXT;
+                    next = w.nextNode()) {
+                  if (next.nodeType === 1) {
+                    if (next.tagName === 'BR' || next.tagName === 'HR') prevBlock = next;
+                    continue;
+                  }
+                  var nVal = visibleText(next);
+                  if (!nVal) continue;
+                  if (!resolvedPrev) {
+                    resolvedPrev = true;
+                    for (var back = seekBefore(w, ec, range.endOffset);
+                        back && back !== document.body;
+                        back = w.previousNode()) {
+                      if (back.nodeType === 1 && (back.tagName === 'BR' || back.tagName === 'HR')) {
+                        if (!prevBlock) prevBlock = back;
+                        continue;
+                      }
+                      if (visibleText(back)) {
+                        if (!prevBlock) prevBlock = blockOf(back);
+                        hasPrev = true;
+                        break;
+                      }
+                    }
+                    w.currentNode = next;
+                  }
+                  var nBlock = blockOf(next);
+                  if (hasPrev && nBlock !== prevBlock) after += '\n';
+                  prevBlock = nBlock;
+                  hasPrev = true;
+                  if (after.length < CONTEXT) after += nVal.slice(0, CONTEXT - after.length);
+                }
+              }
+              return { before: before, after: after };
+            }
+            function report() {
+              var sel = window.getSelection();
+              if (!hasSelection(sel)) {
+                if (hasReportedSelection) {
+                  hasReportedSelection = false;
+                  window.parent.postMessage({ type: 'TEXT_SELECTION', text: '' }, '*');
+                }
+                return;
+              }
+              var text = sel.toString();
+              if (text && text.trim() && text.length <= MAX_TEXT) {
+                var range = sel.getRangeAt(0);
+                var lineRects = [];
+                var clientRects = range.getClientRects();
+                for (var i = 0; i < clientRects.length && i < MAX_RECTS; i++) {
+                  lineRects.push(toRect(clientRects[i]));
+                }
+                var context = { before: '', after: '' };
+                try {
+                  context = selectionContext(range);
+                } catch (e) {
+                  // A range endpoint outside body (e.g. in <head>) is not a
+                  // selection we can anchor; report it without context.
+                }
+                hasReportedSelection = true;
+                window.parent.postMessage({ type: 'TEXT_SELECTION', text: text,
+                  rect: toRect(range.getBoundingClientRect()),
+                  rects: lineRects, beforeText: context.before,
+                  afterText: context.after }, '*');
+              } else if (hasReportedSelection) {
+                hasReportedSelection = false;
+                window.parent.postMessage({ type: 'TEXT_SELECTION', text: '' }, '*');
+              }
+            }
+            function scheduleReport(delay) {
+              clearTimeout(timer);
+              // The selection is not final until the event has been processed.
+              timer = setTimeout(report, delay);
+            }
+            document.addEventListener('mouseup', function() { scheduleReport(20); });
+            // Reported rects are frame-viewport relative: re-report a live
+            // selection when any scroller (capture) moves it. rangeCount and
+            // isCollapsed are O(1); toString() would serialize per event.
+            document.addEventListener('scroll', function() {
+              if (hasSelection(window.getSelection())) scheduleReport(50);
+            }, true);
+            // Keyboard selections (Shift+arrows, Ctrl+A) never see a mouseup.
+            document.addEventListener('selectionchange', function() { scheduleReport(100); });
+            function matchesChord(e) {
+              if (!e || typeof e.key !== 'string') return false;
+              // Exact modifiers: Shift/Alt chords and the other of Ctrl/Cmd are
+              // other commands and must keep their selection and default.
+              if (e.shiftKey || e.altKey) return false;
+              var key = e.key.toLowerCase();
+              for (var i = 0; i < CHORDS.length; i++) {
+                var c = CHORDS[i];
+                if (c.key === key && c.ctrl === !!e.ctrlKey && c.meta === !!e.metaKey) {
+                  return true;
+                }
+              }
+              return false;
+            }
+            document.addEventListener('keydown', function(e) {
+              if (matchesChord(e)) {
+                var sel = window.getSelection();
+                if (!hasSelection(sel)) return;
+                var text = sel.toString();
+                if (text && text.trim() && text.length <= MAX_TEXT) {
+                  e.preventDefault();
+                  clearTimeout(timer);
+                  // Post the selection first: messages arrive in order, so the
+                  // parent sees the report before the add and can match them.
+                  report();
+                  window.parent.postMessage({ type: 'TEXT_SELECTION_ADD', text: text }, '*');
+                  sel.removeAllRanges();
+                }
+              }
+            });
+            window.addEventListener('message', function(e) {
+              if (e.data && e.data.type === 'TEXT_SELECTION_CLEAR') {
+                var sel = window.getSelection();
+                if (sel) sel.removeAllRanges();
+              }
+            });
+            var MAX_ANCHORS = 128;
+            var COMMENT_CHORDS = [{"key":"c","code":"","ctrl":false,"meta":false,"alt":false,"shift":false},{"key":"m","code":"","ctrl":true,"meta":false,"alt":true,"shift":false}];
+            var IS_MAC = false;
+            var SHIFTED_SYMBOL_TO_KEY = {"!":"1","@":"2","#":"3","$":"4","%":"5","^":"6","&":"7","*":"8","(":"9",")":"0","_":"-","+":"=","{":"[","}":"]","|":"\\",":":";","\"":"'","\u003c":",",">":".","?":"/","~":"`"};
+            var LOWER_CODE_TO_KEY = {"comma":",","period":".","slash":"/","semicolon":";","quote":"'","bracketleft":"[","bracketright":"]","backslash":"\\","minus":"-","equal":"=","backquote":"`"};
+            var findTextAnchorOffsets = (function(a,b,c){function e(q){return q===32||q>=9&&q<=13||q===160}function f(q){var r="",t=!1;for(let u=
+0;u<q.length;u++)e(q.charCodeAt(u))?(t||(r+=" "),t=!0):(r+=q[u],t=!1);return r}function g(q,r,t,u){if(!r)return-1;for(var v=Math.min(t.length,c)+Math.min(u.length,c),x=-1,y=-1,B=0;B<=q.length-r.length;){B=q.indexOf(r,B);if(B===-1)break;let E=0;for(var D=Math.min(t.length,B,c);E<D&&q.charCodeAt(B-1-E)===t.charCodeAt(t.length-1-E);)E++;D=B+r.length;let F=Math.min(u.length,q.length-D,c),G=0;for(;G<F&&q.charCodeAt(D+G)===u.charCodeAt(G);)G++;E+=G;if(E>y&&(y=E,x=B,E===v))break;B+=1}return x}function k(){if(l)return l;
+var q="",r=[],t=[];for(let u=0;u<a.length;u++){if(e(a.charCodeAt(u))){if(q.length>0&&q.charCodeAt(q.length-1)===32){t[t.length-1]=u;continue}q+=" "}else q+=a[u];r.push(u);t.push(u)}return l={text:q,start:r,end:t}}var l=null,m=[];for(let q=0;q<b.length;q++){var n=b[q],p=g(a,n.text,n.beforeText,n.afterText);if(p!==-1){m.push({start:p,end:p+n.text.length});continue}p=k();let r=f(n.text),t=f(n.beforeText);n=f(n.afterText);let u=g(p.text,r,t,n);u===-1&&r.trim()&&r.trim()!==r&&(r=r.trim(),u=g(p.text,r,
+t,n));m.push(u===-1?null:{start:p.start[u],end:p.end[u+r.length-1]+1})}return m});
+            var anchors = [];
+            var lastAnchorsJson = '';
+            var anchorTimer;
+            var mutationTimer;
+            var lastAnchorReport = 0;
+            var observingAnchors = false;
+            // Visits non-empty visible text nodes in order. sep marks where
+            // Selection.toString() puts a line break before the node: a block
+            // boundary, or a <br>/<hr> (void, so seen as elements).
+            function eachVisibleText(visit) {
+              var walker = document.createTreeWalker(document.body,
+                  NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+              var prevBlock = null;
+              var seen = false;
+              for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+                if (node.nodeType === 1) {
+                  if (node.tagName === 'BR' || node.tagName === 'HR') prevBlock = node;
+                  continue;
+                }
+                var val = isIgnored(node) ? '' : (node.nodeValue || '');
+                if (!val) continue;
+                var block = blockOf(node);
+                var sep = seen && block !== prevBlock;
+                prevBlock = block;
+                seen = true;
+                visit(node, val, sep);
+              }
+            }
+            function resolveAnchors() {
+              var i;
+              for (i = 0; i < anchors.length; i++) anchors[i].range = null;
+              if (!document.body || anchors.length === 0) return;
+              // Concatenated visible text with per-node offsets, so an anchor
+              // spanning element boundaries still matches. Separators map to
+              // no node.
+              var nodes = [];
+              var fullText = '';
+              eachVisibleText(function(node, val, sep) {
+                if (sep) fullText += '\n';
+                nodes.push({ node: node, start: fullText.length, end: fullText.length + val.length });
+                fullText += val;
+              });
+              if (nodes.length === 0) return;
+              // Node position of character charIdx; one landing on a separator
+              // snaps forward (a start) or back (a last character).
+              function findPos(charIdx, isLast) {
+                var lo = 0;
+                var hi = nodes.length - 1;
+                while (lo <= hi) {
+                  var mid = (lo + hi) >> 1;
+                  var entry = nodes[mid];
+                  if (charIdx < entry.start) hi = mid - 1;
+                  else if (charIdx >= entry.end) lo = mid + 1;
+                  else return { node: entry.node, offset: charIdx - entry.start };
+                }
+                var snapped = nodes[isLast ? lo - 1 : lo];
+                if (!snapped) return null;
+                return { node: snapped.node,
+                    offset: isLast ? snapped.end - snapped.start - 1 : 0 };
+              }
+              var found = findTextAnchorOffsets(fullText, anchors, CONTEXT);
+              for (i = 0; i < anchors.length; i++) {
+                if (!found[i]) continue;
+                var startPos = findPos(found[i].start, false);
+                var lastPos = findPos(found[i].end - 1, true);
+                if (!startPos || !lastPos) continue;
+                try {
+                  var r = document.createRange();
+                  r.setStart(startPos.node, startPos.offset);
+                  r.setEnd(lastPos.node, lastPos.offset + 1);
+                  anchors[i].range = r;
+                } catch (e) {
+                  // Invalid range boundaries: leave the anchor unresolved.
+                }
+              }
+            }
+            function reportAnchors() {
+              var list = [];
+              for (var i = 0; i < anchors.length; i++) {
+                var a = anchors[i];
+                var rects = [];
+                if (a.range && a.range.startContainer.isConnected) {
+                  var clientRects = a.range.getClientRects();
+                  for (var j = 0; j < clientRects.length && rects.length < MAX_RECTS; j++) {
+                    var cr = clientRects[j];
+                    if (cr.width > 0 && cr.height > 0) rects.push(toRect(cr));
+                  }
+                }
+                list.push({ id: a.id, rects: rects });
+              }
+              lastAnchorReport = Date.now();
+              var json = JSON.stringify(list);
+              if (json === lastAnchorsJson) return;
+              lastAnchorsJson = json;
+              window.parent.postMessage({ type: 'TEXT_SELECTION_ANCHORS', anchors: list }, '*');
+            }
+            function scheduleAnchors(delay) {
+              clearTimeout(anchorTimer);
+              // Trailing debounce with a 100ms max wait, so highlights keep
+              // tracking during a continuous scroll instead of jumping after.
+              var remaining = 100 - (Date.now() - lastAnchorReport);
+              anchorTimer = setTimeout(reportAnchors, Math.max(0, Math.min(delay, remaining)));
+            }
+            // Whether every quote still sits, unchanged, in the live DOM, so a
+            // mutation elsewhere (a ticking clock, a live chart) needs no full
+            // corpus rebuild. Whitespace-insensitive and conservative.
+            function anchorsIntact() {
+              for (var i = 0; i < anchors.length; i++) {
+                var a = anchors[i];
+                if (!a.range || !a.range.startContainer.isConnected ||
+                    !a.range.endContainer.isConnected ||
+                    a.range.toString().replace(/\s+/g, '') !== a.text.replace(/\s+/g, '')) {
+                  return false;
+                }
+              }
+              return true;
+            }
+            function reanchorSoon() {
+              if (anchors.length === 0) return;
+              clearTimeout(mutationTimer);
+              mutationTimer = setTimeout(function() {
+                if (!anchorsIntact()) resolveAnchors();
+                reportAnchors();
+              }, 150);
+            }
+            // Reported rects are frame-viewport relative, so scrolling any
+            // scroller (capture) and resizing shift them.
+            document.addEventListener('scroll', function() {
+              if (anchors.length > 0) scheduleAnchors(50);
+            }, true);
+            window.addEventListener('resize', function() {
+              if (anchors.length === 0) return;
+              // Same rects can mean different clamping once the pane resizes
+              // (top-aligned content), so the parent needs them again.
+              lastAnchorsJson = '';
+              scheduleAnchors(50);
+            });
+            // Widget scripts rewrite the DOM at will, including replacing
+            // body or injecting styles into head; re-locate anchor text after
+            // mutations settle, only while anchors exist.
+            var mutationObserver = typeof MutationObserver === 'function'
+              ? new MutationObserver(function(records) {
+                  for (var i = 0; i < records.length; i++) {
+                    if (records[i].type !== 'attributes') {
+                      reanchorSoon();
+                      return;
+                    }
+                  }
+                  // Class/style changes move text without changing it: re-report
+                  // rects, no need to re-locate.
+                  if (anchors.length > 0) scheduleAnchors(50);
+                })
+              : null;
+            // Layout can move text without a mutation: images and webfonts
+            // loading, class-driven reflow that resizes the page.
+            document.addEventListener('load', function() {
+              if (anchors.length > 0) scheduleAnchors(50);
+            }, true);
+            var resizeObserver = typeof ResizeObserver === 'function'
+              ? new ResizeObserver(function() {
+                  if (anchors.length > 0) scheduleAnchors(50);
+                })
+              : null;
+            function syncAnchorObservers() {
+              if (anchors.length > 0 && document.documentElement) {
+                if (!observingAnchors) {
+                  observingAnchors = true;
+                  if (mutationObserver) {
+                    mutationObserver.observe(document.documentElement,
+                        { childList: true, subtree: true, characterData: true, attributes: true });
+                  }
+                  if (resizeObserver) resizeObserver.observe(document.documentElement);
+                }
+              } else if (observingAnchors) {
+                observingAnchors = false;
+                if (mutationObserver) mutationObserver.disconnect();
+                if (resizeObserver) resizeObserver.disconnect();
+              }
+            }
+            if (document.fonts && document.fonts.ready) {
+              document.fonts.ready.then(function() {
+                if (anchors.length > 0) scheduleAnchors(50);
+              });
+            }
+            window.addEventListener('message', function(e) {
+              var data = e.data;
+              if (!data || data.type !== 'RESOLVE_ANCHORS' || !Array.isArray(data.anchors)) return;
+              clearTimeout(anchorTimer);
+              clearTimeout(mutationTimer);
+              anchors = [];
+              for (var i = 0; i < data.anchors.length && anchors.length < MAX_ANCHORS; i++) {
+                var s = data.anchors[i];
+                if (s && typeof s.id === 'string' && typeof s.text === 'string') {
+                  anchors.push({
+                    id: s.id,
+                    text: s.text.slice(0, MAX_TEXT),
+                    beforeText: typeof s.beforeText === 'string' ? s.beforeText.slice(-CONTEXT) : '',
+                    afterText: typeof s.afterText === 'string' ? s.afterText.slice(0, CONTEXT) : '',
+                    range: null
+                  });
+                }
+              }
+              syncAnchorObservers();
+              lastAnchorsJson = '';
+              resolveAnchors();
+              reportAnchors();
+            });
+            function keyFromCode(code) {
+              if (typeof code !== 'string' || !code) return undefined;
+              if (/^Key([A-Z])$/i.test(code)) return code.slice(3).toUpperCase();
+              if (/^Digit([0-9])$/i.test(code)) return code.slice(5);
+              return LOWER_CODE_TO_KEY[code.toLowerCase()];
+            }
+            function parentOrHost(node) {
+              if (!node) return null;
+              if (node.assignedSlot) return node.assignedSlot;
+              if (node.parentElement) return node.parentElement;
+              var root = typeof node.getRootNode === 'function' ? node.getRootNode() : null;
+              return root && root.nodeType === 11 ? root.host : null;
+            }
+            function activeEditableElement() {
+              var el = document.activeElement || null;
+              for (var depth = 0; el && el.shadowRoot && el.shadowRoot.activeElement && depth < 16; depth++) {
+                el = el.shadowRoot.activeElement;
+              }
+              return el;
+            }
+            function isEditableTarget(target) {
+              for (var cur = target; cur; cur = parentOrHost(cur)) {
+                if (cur.nodeType !== 1) continue;
+                var tag = (cur.tagName || '').toUpperCase();
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+                var ce = typeof cur.getAttribute === 'function' ? cur.getAttribute('contenteditable') : null;
+                if (ce !== null) {
+                  var ceNorm = ce.trim().toLowerCase();
+                  if (ceNorm === 'false') return false;
+                  if (ceNorm === '' || ceNorm === 'true' || ceNorm === 'plaintext-only') return true;
+                }
+                if (cur.isContentEditable) return true;
+                var role = typeof cur.getAttribute === 'function'
+                    ? (cur.getAttribute('role') || '').trim().toLowerCase()
+                    : '';
+                if ((role === 'textbox' || role === 'searchbox' || role === 'combobox') &&
+                    cur.getAttribute('aria-readonly') !== 'true') {
+                  return true;
+                }
+              }
+              return false;
+            }
+            document.addEventListener('keydown', function(e) {
+              if (!e || typeof e.key !== 'string') return;
+              if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+              if (typeof e.getModifierState === 'function' && e.getModifierState('AltGraph')) return;
+              var rawTarget = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
+              if (isEditableTarget(rawTarget) || isEditableTarget(activeEditableElement())) return;
+              var eventKey = e.key === ' ' ? 'space' : e.key.toLowerCase();
+              var unshiftedEventKey = e.shiftKey && SHIFTED_SYMBOL_TO_KEY[eventKey]
+                  ? SHIFTED_SYMBOL_TO_KEY[eventKey]
+                  : undefined;
+              var codeFallback = IS_MAC && !/^[a-z]$/i.test(e.key) && (e.altKey || e.key === 'Dead')
+                  ? ((keyFromCode(e.code) || '').toLowerCase() || undefined)
+                  : undefined;
+              var matched = false;
+              for (var i = 0; i < COMMENT_CHORDS.length && !matched; i++) {
+                var c = COMMENT_CHORDS[i];
+                if (c.ctrl !== !!e.ctrlKey || c.shift !== !!e.shiftKey ||
+                    c.alt !== !!e.altKey || c.meta !== !!e.metaKey) {
+                  continue;
+                }
+                if (c.key) {
+                  matched = eventKey === c.key || unshiftedEventKey === c.key || codeFallback === c.key;
+                } else if (c.code) {
+                  matched = e.code === c.code;
+                }
+              }
+              if (!matched) return;
+              var sel = window.getSelection();
+              if (!hasSelection(sel)) return;
+              var text = sel.toString();
+              // Oversized selections cannot be reported, so acting on them
+              // would only swallow the key.
+              if (!text || !text.trim() || text.length > MAX_TEXT) return;
+              e.preventDefault();
+              if (e.repeat) return;
+              clearTimeout(timer);
+              // Report first: the parent matches the request to it. The
+              // selection stays; the parent clears it once the box opens.
+              report();
+              window.parent.postMessage({ type: 'TEXT_SELECTION_COMMENT', text: text }, '*');
+            });
+            window.parent.postMessage({ type: 'SELECTION_SCRIPT_READY' }, '*');
           })();
         </script>
       
